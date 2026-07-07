@@ -234,6 +234,15 @@ def paste_prompt(session: str, text: str):
             pass
 
 
+def _strip_final_sentinel(txt: str, sentinel: str):
+    """sentinel が回答の最終行として単独で存在する場合のみ、それを除いた本文を返す。
+    途中の行に紛れているだけ（引用・再掲等）では未完了として None を返す。"""
+    lines = txt.rstrip().splitlines()
+    if lines and lines[-1].strip() == sentinel:
+        return "\n".join(lines[:-1]).rstrip()
+    return None
+
+
 def run(prompt: str, model, cwd: Path, perm: str, timeout: int,
         startup: int, use_sentinel: bool):
     cwd.mkdir(parents=True, exist_ok=True)
@@ -277,15 +286,15 @@ def run(prompt: str, model, cwd: Path, perm: str, timeout: int,
                 last = txt
                 if not use_sentinel:
                     return txt, None
-                if sentinel in txt:
-                    cleaned = re.sub(rf"\n?^{re.escape(sentinel)}\s*$", "",
-                                     txt, flags=re.MULTILINE).rstrip()
+                cleaned = _strip_final_sentinel(txt, sentinel)
+                if cleaned is not None:
                     return cleaned, None
             time.sleep(1)
         # timeout: sentinel 未確認でも応答があれば best-effort で返す
         if last:
-            cleaned = (re.sub(rf"\n?^{re.escape(sentinel)}\s*$", "", last,
-                              flags=re.MULTILINE).rstrip() if use_sentinel else last)
+            cleaned = last
+            if use_sentinel:
+                cleaned = _strip_final_sentinel(last, sentinel) or last.rstrip()
             return cleaned, f"WARN: {timeout}s 内に完了マーカー未検出。途中応答を返す"
         return None, f"{timeout}s 内に assistant 応答なし"
     finally:
