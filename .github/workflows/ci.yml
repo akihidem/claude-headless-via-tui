@@ -30,7 +30,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install ruff
           # E9: syntax/runtime, F63/F7: bad constructs, F82: undefined name
-          ruff check --select E9,F63,F7,F82 claude-cli-run.py
+          ruff check --select E9,F63,F7,F82 claude-cli-run.py test_claude_cli_run.py
 
       - name: Smoke test (--help works without claude/tmux)
         run: python claude-cli-run.py --help
+
+      - name: Unit tests (no claude/tmux needed)
+        run: python -m unittest -v test_claude_cli_run

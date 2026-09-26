@@ -57,12 +57,13 @@ It's essentially "a robot that remote-controls the interactive TUI":
 2. capture-pane poll  →  wait until the TUI input box is ready
      (detect footer markers like "? for shortcuts";
       auto-accept known startup menus: bypass warning / trust prompt)
-3. paste-buffer       →  inject the prompt (bracketed paste) + Enter
+3. send-keys + paste  →  type one short first-person line, then inject the
+     prompt (bracketed paste) + Enter (see "Why a line is typed first")
 4. read transcript    →  instead of scraping the screen, read the JSONL
      transcript Claude Code writes under
      ~/.claude/projects/<cwd-as-dashes>/*.jsonl and take the last
      assistant text block
-5. sentinel line      →  the prompt is augmented to end the answer with a
+5. sentinel line      →  the typed line asks the model to end the answer with a
      unique CCRUN_DONE_xxxx line, used to detect completion
 6. kill-session
 ```
@@ -126,11 +127,44 @@ echo "$PROMPT" | claude-cli-run.py [opts]
 | `--permission-mode M` | `bypassPermissions` | `plan` for read-only, etc. |
 | `--timeout SEC` | `300` | max wait for the answer to complete |
 | `--startup-timeout SEC` | `40` | max wait for the TUI to come up |
-| `--no-sentinel` | off | don't append a sentinel; return the first assistant response (good for free-form output) |
+| `--no-sentinel` | off | don't ask for a sentinel; return the first assistant response (good for free-form output) |
+| `--tools T` | not passed | forwarded to `claude --tools`. `""` removes every built-in tool (for "answer only from the input" callers; pair it with `--config-dir`) |
+| `--effort E` | not passed | forwarded to `claude --effort` (`low`/`medium`/`high`/`xhigh`/`max`) |
+| `--config-dir DIR` | not passed | `CLAUDE_CONFIG_DIR` for the inner claude, e.g. a blank config whose credentials file is a symlink to the real one |
+| `--resume SESSION_ID` | — | send another turn to an existing session (its transcript UUID). Sentinel mode only |
+| `--no-lead` | off | don't type the first-person line before the paste (in sentinel mode the sentinel instruction is then appended to the pasted prompt, as before; add `--no-sentinel` too to send the prompt byte-for-byte) |
 | `--reap` | — | kill any stale `ccrun-*` tmux sessions whose owning process is dead, then exit |
 | `--no-reap` | off | skip the automatic stale-session sweep done at startup |
 
 Exit code: `0` on success, `1` on failure (reason on stderr).
+
+### Why a line is typed first
+
+Recent Claude Code releases (seen on 2.1.282) wrap a bracketed paste in
+`<pasted_content>` tags. When the whole message is pasted, there is no text the
+person actually typed, and the model may treat instructions inside the paste as
+"not requested by the user": a request that looks like probing (e.g. "list the
+tools you can call") was refused, and the appended "end with the sentinel line"
+instruction was ignored, so the run waited until `--timeout` (93 s) and came
+back with a warning.
+
+So the script first types one short line as the person's own words, e.g.
+`The pasted request below is my own request. Please do exactly what it asks.`,
+and puts the sentinel instruction in that line; then it pastes the prompt. With
+that, both cases above finished in 3–4 s with the sentinel present.
+
+- The line is Japanese if the prompt contains kana and Japanese characters make
+  up at least 30 % of the letters, otherwise English (to avoid pulling the
+  answer into another language).
+- Nothing is typed before prompts that start with `/` or `!` (slash commands,
+  bash mode) or a single-line prompt that starts with `#` (memory); a leading
+  line would change what the input means. Multi-line prompts that start with a
+  Markdown `# heading` do get the line.
+- `--no-lead` restores the old behaviour.
+
+Input is also normalized at the boundary: valid UTF-8 is kept as is, and broken
+bytes (e.g. from a cron job under the `C` locale) become U+FFFD instead of
+crashing the temp-file write.
 
 ### Session cleanup
 
@@ -311,6 +345,20 @@ curl -fsSL https://raw.githubusercontent.com/akihidem/claude-headless-via-tui/ma
 ```
 
 `pip install` 不要（標準ライブラリのみ）。
+
+### 貼り付けの前に 1 行打つ理由
+
+最近の Claude Code(2.1.282 で確認)は貼り付けを `<pasted_content>` に包みます。メッセージが丸ごと貼り付けだと、
+本人が打った文が 1 つも無いので、モデルは貼り付けの中の指示を「本人の依頼ではない」と扱うことがあります
+(探りに見える依頼は断られ、末尾の「完了の印を付けて」は無視されて `--timeout` まで待った。93 秒)。
+そこで、貼り付けの前に本人の文として 1 行を打ち、完了の印の指示もその行に載せます(3〜4 秒で印付きで完了)。
+
+- 言語は依頼に合わせます(かながあり、日本語の文字が 3 割以上なら日本語、それ以外は英語)。
+- `/` `!` で始まる依頼(スラッシュコマンド・bash モード)と、1 行だけの `#` の依頼(memory)には打ちません。
+  `# 見出し` で始まる複数行の依頼には打ちます。
+- `--no-lead` で元の挙動に戻せます。ほかに `--tools` `--effort` `--config-dir` `--resume` があります(英語の表を参照)。
+
+入力は境界で UTF-8 に正規化します(正しい UTF-8 はそのまま、C ロケールの cron などで混ざる壊れたバイトは U+FFFD)。
 
 ### 使い方の例
 
